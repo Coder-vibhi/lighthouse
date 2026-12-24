@@ -1,0 +1,11 @@
+class: ScanHistoryEntry
+table: scan_history_entry
+fields:
+  userId: UuidValue?, scope=serverOnly
+  mode: String
+  text: String
+  languageCode: String
+  createdAt: DateTime, default=now
+indexes:
+  scan_history_user_created_idx:
+    fields: userId, createdAt

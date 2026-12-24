@@ -1,0 +1,6 @@
+class: TtsAudioResponse
+fields:
+  audioBase64: String?
+  mimeType: String?
+  available: bool, default=false
+  errorMessage: String?

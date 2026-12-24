@@ -1,0 +1,5 @@
+class: VisionAnalysisResponse
+fields:
+  text: String
+  isError: bool, default=false
+  errorCode: String?

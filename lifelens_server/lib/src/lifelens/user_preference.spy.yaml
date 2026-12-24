@@ -1,0 +1,20 @@
+class: UserPreference
+table: user_preference
+fields:
+  userId: UuidValue?, scope=serverOnly
+  languageCode: String, default='en'
+  speechRate: double, default=0.95
+  selectedVoiceName: String, default=''
+  cloudConsentGranted: bool, default=false
+  historyEnabled: bool, default=false
+  respectTalkBack: bool, default=true
+  useExpressiveAiVoice: bool, default=true
+  geminiVoiceName: String, default='Aoede'
+  nightVisionEnabled: bool, default=false
+  autoNightVision: bool, default=true
+  wakeWordEnabled: bool, default=true
+  updatedAt: DateTime, default=now
+indexes:
+  user_preference_user_idx:
+    fields: userId
+    unique: true
