@@ -103,6 +103,7 @@ class _CameraScreenState extends State<CameraScreen> {
         back,
         ResolutionPreset.medium,
         enableAudio: false,
+        imageFormatGroup: ImageFormatGroup.jpeg,
       );
       await controller.initialize();
       if (!mounted) {
@@ -144,8 +145,8 @@ class _CameraScreenState extends State<CameraScreen> {
     // Fallback for Web preview or devices without live CameraController
     final picked = await _picker.pickImage(
       source: ImageSource.gallery,
-      maxWidth: 1280,
-      imageQuality: 80,
+      maxWidth: 960,
+      imageQuality: 72,
     );
     if (picked == null) return;
     final bytes = await picked.readAsBytes();

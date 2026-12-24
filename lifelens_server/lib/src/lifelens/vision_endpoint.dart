@@ -6,12 +6,23 @@ import 'package:serverpod/serverpod.dart';
 import '../generated/protocol.dart';
 import 'gemini_config.dart';
 
+class _CachedVisionEntry {
+  _CachedVisionEntry(this.response, this.expiresAt);
+  final VisionAnalysisResponse response;
+  final DateTime expiresAt;
+}
+
 /// Endpoint for secure server-side Gemini Vision scene description, Web OCR fallback,
 /// and follow-up Q&A. Keeps all Gemini API credentials exclusively on the server.
 class VisionEndpoint extends Endpoint {
-  static const _primaryModel = 'gemini-2.5-flash';
-  static const _fallbackModel = 'gemini-2.0-flash-lite';
-  static const _timeout = Duration(seconds: 25);
+  static const _primaryModel = 'gemini-2.5-flash-lite';
+  static const _fallbackModel = 'gemini-2.5-flash';
+  static const _timeout = Duration(seconds: 12);
+  static const _cacheTtl = Duration(minutes: 5);
+  static const _maxCacheEntries = 64;
+
+  static final http.Client _httpClient = http.Client();
+  static final Map<String, _CachedVisionEntry> _cache = {};
 
   /// Describes a scene from [imageBase64] in the requested [languageCode].
   Future<VisionAnalysisResponse> describeScene(
@@ -30,6 +41,7 @@ class VisionEndpoint extends Endpoint {
       mimeType: mimeType,
       languageCode: languageCode,
       prompt: prompt,
+      cacheable: true,
     );
   }
 
@@ -50,6 +62,7 @@ class VisionEndpoint extends Endpoint {
       mimeType: mimeType,
       languageCode: languageCode,
       prompt: prompt,
+      cacheable: true,
     );
   }
 
@@ -80,6 +93,7 @@ class VisionEndpoint extends Endpoint {
       mimeType: mimeType,
       languageCode: languageCode,
       prompt: '${contextPrefix}User question: $cleanQ',
+      cacheable: true,
     );
   }
 
@@ -89,6 +103,7 @@ class VisionEndpoint extends Endpoint {
     required String mimeType,
     required String languageCode,
     required String prompt,
+    required bool cacheable,
   }) async {
     final apiKey = GeminiConfig.resolveApiKey(session);
     if (apiKey == null) {
@@ -108,6 +123,14 @@ class VisionEndpoint extends Endpoint {
       );
     }
 
+    final cacheKey = _buildCacheKey(imageBase64, languageCode, prompt);
+    if (cacheable) {
+      final cached = _readCache(cacheKey);
+      if (cached != null) {
+        return cached;
+      }
+    }
+
     final safeMime = mimeType.startsWith('image/') ? mimeType : 'image/jpeg';
     final systemPrompt = _systemPromptFor(languageCode);
 
@@ -116,6 +139,14 @@ class VisionEndpoint extends Endpoint {
         final uri = Uri.parse(
           'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$apiKey',
         );
+        final genConfig = <String, dynamic>{
+          'maxOutputTokens': 150,
+          'temperature': 0.2,
+          // Disable thinking tokens on 2.5 models for sub-second low-vision responses.
+          if (model.startsWith('gemini-2.5'))
+            'thinkingConfig': {'thinkingBudget': 0},
+        };
+
         final body = jsonEncode({
           'systemInstruction': {
             'parts': [
@@ -136,13 +167,10 @@ class VisionEndpoint extends Endpoint {
               ],
             },
           ],
-          'generationConfig': {
-            'maxOutputTokens': 180,
-            'temperature': 0.3,
-          },
+          'generationConfig': genConfig,
         });
 
-        final response = await http
+        final response = await _httpClient
             .post(
               uri,
               headers: {'Content-Type': 'application/json'},
@@ -166,7 +194,11 @@ class VisionEndpoint extends Endpoint {
               .trim();
 
           if (text != null && text.isNotEmpty) {
-            return VisionAnalysisResponse(text: text, isError: false);
+            final result = VisionAnalysisResponse(text: text, isError: false);
+            if (cacheable) {
+              _writeCache(cacheKey, result);
+            }
+            return result;
           }
         } else {
           session.log(
@@ -191,6 +223,37 @@ class VisionEndpoint extends Endpoint {
       text: 'Could not analyze the image right now. Please try again.',
       isError: true,
       errorCode: 'vision_unavailable',
+    );
+  }
+
+  String _buildCacheKey(
+    String imageBase64,
+    String languageCode,
+    String prompt,
+  ) {
+    final len = imageBase64.length;
+    final head = len > 48 ? imageBase64.substring(0, 48) : imageBase64;
+    final tail = len > 48 ? imageBase64.substring(len - 48) : imageBase64;
+    return '$languageCode|$len|$head|$tail|${prompt.hashCode}';
+  }
+
+  VisionAnalysisResponse? _readCache(String key) {
+    final entry = _cache[key];
+    if (entry == null) return null;
+    if (DateTime.now().isAfter(entry.expiresAt)) {
+      _cache.remove(key);
+      return null;
+    }
+    return entry.response;
+  }
+
+  void _writeCache(String key, VisionAnalysisResponse response) {
+    if (_cache.length >= _maxCacheEntries) {
+      _cache.remove(_cache.keys.first);
+    }
+    _cache[key] = _CachedVisionEntry(
+      response,
+      DateTime.now().add(_cacheTtl),
     );
   }
 

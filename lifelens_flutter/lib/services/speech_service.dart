@@ -21,6 +21,7 @@ class SpeechService extends ChangeNotifier {
 
   bool _cancelled = false;
   bool _initialized = false;
+  DateTime? _serverTtsCooldownUntil;
 
   Future<void> _ensureInitialized() async {
     if (_initialized) return;
@@ -71,14 +72,18 @@ class SpeechService extends ChangeNotifier {
 
     _setSpeaking(true);
 
-    // Try expressive server Gemini TTS when online, enabled, and not an instant UI click
-    if (!preferInstantLocal && useExpressiveAiVoice && isOnline) {
+    // Try expressive server Gemini TTS when online, enabled, and not in cooldown
+    final inCooldown =
+        _serverTtsCooldownUntil != null &&
+        DateTime.now().isBefore(_serverTtsCooldownUntil!);
+    if (!preferInstantLocal &&
+        useExpressiveAiVoice &&
+        isOnline &&
+        !inCooldown) {
       try {
-        final response = await client.tts.synthesizeSpeech(
-          clean,
-          language.code,
-          geminiVoiceName,
-        );
+        final response = await client.tts
+            .synthesizeSpeech(clean, language.code, geminiVoiceName)
+            .timeout(const Duration(milliseconds: 3500));
         if (_cancelled) {
           _setSpeaking(false);
           return;
@@ -91,8 +96,15 @@ class SpeechService extends ChangeNotifier {
           await _audioPlayer.play(BytesSource(bytes));
           return;
         }
+        // Avoid repeated failed network round-trips when server TTS is unconfigured.
+        _serverTtsCooldownUntil = DateTime.now().add(
+          const Duration(seconds: 60),
+        );
       } catch (e) {
         debugPrint('Expressive TTS fallback to local: $e');
+        _serverTtsCooldownUntil = DateTime.now().add(
+          const Duration(seconds: 30),
+        );
       }
     }
 

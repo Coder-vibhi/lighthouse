@@ -34,6 +34,8 @@ class SettingsScreen extends StatelessWidget {
     required this.onReadSafetyAloud,
     required this.onStopSpeech,
     required this.onBack,
+    this.serverUrl = 'http://localhost:8080/',
+    this.onUpdateServerUrl,
   });
 
   final AppStrings strings;
@@ -59,6 +61,8 @@ class SettingsScreen extends StatelessWidget {
   final VoidCallback onReadSafetyAloud;
   final VoidCallback onStopSpeech;
   final VoidCallback onBack;
+  final String serverUrl;
+  final void Function(String? url)? onUpdateServerUrl;
 
   Future<void> _showClearDialog(BuildContext context) async {
     final scheme = Theme.of(context).colorScheme;
@@ -109,6 +113,41 @@ class SettingsScreen extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Future<void> _showServerUrlDialog(BuildContext context) async {
+    final textController = TextEditingController(text: serverUrl);
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Serverpod Backend URL'),
+        content: TextField(
+          controller: textController,
+          decoration: const InputDecoration(
+            hintText: 'https://your-server.example.com/',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              onUpdateServerUrl?.call(null);
+            },
+            child: const Text('Reset'),
+          ),
+          ElevatedButton(
+            onPressed: () {
+              final value = textController.text.trim();
+              Navigator.of(ctx).pop();
+              onUpdateServerUrl?.call(value);
+            },
+            child: Text(strings.confirm),
+          ),
+        ],
+      ),
+    );
+    textController.dispose();
   }
 
   @override
@@ -388,8 +427,11 @@ class SettingsScreen extends StatelessWidget {
                 _SettingsCard(
                   title: 'Account & Cloud Sync',
                   icon: Icons.cloud_done,
-                  child: isAuthenticated
-                      ? OutlinedButton.icon(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (isAuthenticated)
+                        OutlinedButton.icon(
                           onPressed: () => client.auth.signOutDevice(),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: scheme.error,
@@ -399,7 +441,8 @@ class SettingsScreen extends StatelessWidget {
                           icon: const Icon(Icons.logout),
                           label: const Text('Sign out'),
                         )
-                      : ElevatedButton.icon(
+                      else
+                        ElevatedButton.icon(
                           onPressed: () => _showSignInModal(context),
                           style: ElevatedButton.styleFrom(
                             minimumSize: const Size(0, 48),
@@ -407,6 +450,22 @@ class SettingsScreen extends StatelessWidget {
                           icon: const Icon(Icons.login),
                           label: const Text('Sign in to sync history'),
                         ),
+                      if (onUpdateServerUrl != null) ...[
+                        const SizedBox(height: 12),
+                        Text(
+                          'Server: $serverUrl',
+                          style: Theme.of(context).textTheme.bodyMedium
+                              ?.copyWith(color: scheme.onSurfaceVariant),
+                        ),
+                        const SizedBox(height: 6),
+                        OutlinedButton.icon(
+                          onPressed: () => _showServerUrlDialog(context),
+                          icon: const Icon(Icons.dns_outlined),
+                          label: const Text('Change Server URL'),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ],
             ),

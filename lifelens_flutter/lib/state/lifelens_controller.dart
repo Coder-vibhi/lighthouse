@@ -108,6 +108,18 @@ class LifeLensController extends ChangeNotifier {
 
   ScanMode? _deferredCloudMode;
   int _followUpIdCounter = 0;
+  final Map<String, ({ScanResult result, DateTime expiresAt})> _analysisCache =
+      {};
+
+  String get serverUrl => currentServerUrl;
+
+  Future<void> updateServerUrl(String? url) async {
+    await reinitializeClient(url);
+    if (client.auth.isAuthenticated) {
+      await _syncFromServer();
+    }
+    notifyListeners();
+  }
 
   Future<void> initialize() async {
     await _loadLocalPreferences();
@@ -331,6 +343,15 @@ class LifeLensController extends ChangeNotifier {
     notifyListeners();
 
     try {
+      final cacheKey = _imageCacheKey(mode, _preferences.language, imageBytes);
+      final cached = _analysisCache[cacheKey];
+      if (cached != null && DateTime.now().isBefore(cached.expiresAt)) {
+        _scanResult = cached.result;
+        _liveTranscript = cached.result.text;
+        unawaited(speakContent(cached.result.text));
+        return true;
+      }
+
       if (mode == ScanMode.readText) {
         final ocrOutcome = await _ocr.recognizeText(
           imageBytes,
@@ -339,13 +360,15 @@ class LifeLensController extends ChangeNotifier {
         if (ocrOutcome.status == OcrStatus.success) {
           _liveUsingOfflineOcr = true;
           _liveTranscript = ocrOutcome.text;
-          _scanResult = ScanResult(
+          final result = ScanResult(
             mode: ScanMode.readText,
             kind: ResultKind.textOcr,
             text: ocrOutcome.text,
           );
-          await _saveHistoryIfEnabled(ScanMode.readText, ocrOutcome.text);
+          _scanResult = result;
+          _cacheAnalysis(cacheKey, result);
           unawaited(speakContent(ocrOutcome.text));
+          unawaited(_saveHistoryIfEnabled(ScanMode.readText, ocrOutcome.text));
           return true;
         }
         if (ocrOutcome.status == OcrStatus.unclear) {
@@ -403,15 +426,20 @@ class LifeLensController extends ChangeNotifier {
       );
       final text = response.text.trim();
       _liveTranscript = text;
-      _scanResult = ScanResult(
+      final result = ScanResult(
         mode: ScanMode.readText,
         kind: response.isError ? ResultKind.error : ResultKind.textOcr,
         text: text,
       );
-      if (!response.isError) {
-        await _saveHistoryIfEnabled(ScanMode.readText, text);
-      }
+      _scanResult = result;
       unawaited(speakContent(text));
+      if (!response.isError) {
+        _cacheAnalysis(
+          _imageCacheKey(ScanMode.readText, _preferences.language, bytes),
+          result,
+        );
+        unawaited(_saveHistoryIfEnabled(ScanMode.readText, text));
+      }
       return true;
     } catch (e) {
       final msg = '${strings.serviceErrorPrefix} ($e)';
@@ -445,16 +473,21 @@ class LifeLensController extends ChangeNotifier {
       );
       final text = response.text.trim();
       _liveTranscript = text;
-      _scanResult = ScanResult(
+      final result = ScanResult(
         mode: ScanMode.describeScene,
         kind: response.isError ? ResultKind.error : ResultKind.sceneDescription,
         text: text,
         warningBanner: response.isError ? null : strings.sceneSafetyReminder,
       );
-      if (!response.isError) {
-        await _saveHistoryIfEnabled(ScanMode.describeScene, text);
-      }
+      _scanResult = result;
       unawaited(speakContent(text));
+      if (!response.isError) {
+        _cacheAnalysis(
+          _imageCacheKey(ScanMode.describeScene, _preferences.language, bytes),
+          result,
+        );
+        unawaited(_saveHistoryIfEnabled(ScanMode.describeScene, text));
+      }
       return true;
     } catch (e) {
       final msg = '${strings.serviceErrorPrefix} ($e)';
@@ -784,6 +817,28 @@ class LifeLensController extends ChangeNotifier {
           await announceButton(strings.voiceUnclearMessage);
         }
     }
+  }
+
+  String _imageCacheKey(
+    ScanMode mode,
+    AppLanguage language,
+    Uint8List bytes,
+  ) {
+    final len = bytes.length;
+    final sample = len > 32
+        ? '${bytes.sublist(0, 16)}-${bytes.sublist(len - 16)}'
+        : '$bytes';
+    return '${mode.wireName}|${language.code}|$len|$sample';
+  }
+
+  void _cacheAnalysis(String key, ScanResult result) {
+    if (_analysisCache.length >= 24) {
+      _analysisCache.remove(_analysisCache.keys.first);
+    }
+    _analysisCache[key] = (
+      result: result,
+      expiresAt: DateTime.now().add(const Duration(minutes: 2)),
+    );
   }
 
   @override

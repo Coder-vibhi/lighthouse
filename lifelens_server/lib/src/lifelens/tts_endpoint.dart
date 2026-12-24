@@ -6,12 +6,23 @@ import 'package:serverpod/serverpod.dart';
 import '../generated/protocol.dart';
 import 'gemini_config.dart';
 
+class _CachedTtsEntry {
+  _CachedTtsEntry(this.response, this.expiresAt);
+  final TtsAudioResponse response;
+  final DateTime expiresAt;
+}
+
 /// Endpoint for optional expressive Gemini TTS audio synthesis.
 /// Returns `available: false` when unconfigured or unavailable so the client
 /// seamlessly falls back to local `flutter_tts`.
 class TtsEndpoint extends Endpoint {
   static const _ttsModel = 'gemini-2.5-flash-preview-tts';
-  static const _timeout = Duration(seconds: 12);
+  static const _timeout = Duration(seconds: 6);
+  static const _cacheTtl = Duration(minutes: 10);
+  static const _maxCacheEntries = 32;
+
+  static final http.Client _httpClient = http.Client();
+  static final Map<String, _CachedTtsEntry> _cache = {};
 
   /// Synthesizes expressive speech audio for [text] in [languageCode] using [voiceName].
   Future<TtsAudioResponse> synthesizeSpeech(
@@ -37,6 +48,15 @@ class TtsEndpoint extends Endpoint {
         const {'Aoede', 'Kore', 'Puck', 'Charon'}.contains(voiceName)
         ? voiceName
         : 'Aoede';
+
+    final cacheKey = '$languageCode|$safeVoice|$clean';
+    final cached = _cache[cacheKey];
+    if (cached != null) {
+      if (DateTime.now().isBefore(cached.expiresAt)) {
+        return cached.response;
+      }
+      _cache.remove(cacheKey);
+    }
 
     final styleHint = switch (languageCode) {
       'hi' =>
@@ -72,7 +92,7 @@ class TtsEndpoint extends Endpoint {
         },
       });
 
-      final response = await http
+      final response = await _httpClient
           .post(
             uri,
             headers: {'Content-Type': 'application/json'},
@@ -95,11 +115,19 @@ class TtsEndpoint extends Endpoint {
               final mime = inlineData['mimeType'] as String? ?? '';
               final data = inlineData['data'] as String? ?? '';
               if (mime.startsWith('audio/') && data.isNotEmpty) {
-                return TtsAudioResponse(
+                final result = TtsAudioResponse(
                   audioBase64: data,
                   mimeType: mime,
                   available: true,
                 );
+                if (_cache.length >= _maxCacheEntries) {
+                  _cache.remove(_cache.keys.first);
+                }
+                _cache[cacheKey] = _CachedTtsEntry(
+                  result,
+                  DateTime.now().add(_cacheTtl),
+                );
+                return result;
               }
             }
           }

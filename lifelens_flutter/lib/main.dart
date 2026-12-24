@@ -300,6 +300,8 @@ class _LifeLensAppState extends State<LifeLensApp> {
           ),
           onStopSpeech: () => unawaited(c.stopSpeech()),
           onBack: () => _navKey.currentState?.pop(),
+          serverUrl: c.serverUrl,
+          onUpdateServerUrl: (url) => unawaited(c.updateServerUrl(url)),
         ),
         '/history': (_) => HistoryScreen(
           strings: strings,
